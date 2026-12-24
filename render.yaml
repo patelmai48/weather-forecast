@@ -1,0 +1,20 @@
+# Render Blueprint for the Flask + SQLite Weather Forecast Dashboard backend
+services:
+  - type: web
+    name: weather-forecast-api
+    runtime: python
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt
+    startCommand: gunicorn app:app --bind 0.0.0.0:$PORT --workers 2
+    healthCheckPath: /api/health
+    envVars:
+      - key: OPENWEATHER_API_KEY
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      - key: ENABLE_DEMO_FALLBACK
+        value: "false"
+      - key: CACHE_TTL_SECONDS
+        value: "600"
+      - key: DATABASE_PATH
+        value: /tmp/weather_dashboard.db
