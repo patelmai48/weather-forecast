@@ -123,28 +123,6 @@ npm run dev
 
 Visit `http://localhost:5173` in your browser. In local dev, Vite automatically proxies `/api/*` requests to `http://127.0.0.1:5000`.
 
-## Deployment
-
-### Deploy Backend on Render
-
-1. Push this repository to GitHub.
-2. In Render, click **New +** → **Blueprint** (or **Web Service**) and connect your GitHub repository.
-3. Render automatically detects `render.yaml` (`rootDir: backend`, `gunicorn app:app --bind 0.0.0.0:$PORT --workers 2`).
-4. Set the secret environment variables in Render:
-   - `OPENWEATHER_API_KEY` — your OpenWeather API key
-   - `CORS_ORIGINS` — your Vercel frontend URL (e.g. `https://your-app.vercel.app`)
-5. Verify `https://<your-render-service>.onrender.com/api/health` returns `{"status":"ok","database":"connected","mode":"live"}`.
-
-> **Note on SQLite on Render**: Render's free tier uses an ephemeral filesystem, so the SQLite database resets on redeploy/restart. Attach a Render Persistent Disk (e.g. mounted at `/var/data` with `DATABASE_PATH=/var/data/weather_dashboard.db`) or swap in PostgreSQL if you want permanent cloud persistence.
-
-### Deploy Frontend on Vercel
-
-1. In Vercel, click **Add New…** → **Project** and import the same GitHub repository.
-2. Set **Root Directory** to `frontend`.
-3. Add the environment variable:
-   - `VITE_API_BASE_URL` = `https://<your-render-service>.onrender.com/api`
-4. Click **Deploy**. `frontend/vercel.json` handles SPA rewrites automatically.
 
 ## License
-
-MIT
+Mahi patel
