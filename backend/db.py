@@ -11,7 +11,11 @@ DEFAULT_DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "weat
 
 
 def get_db_path() -> str:
-    return os.environ.get("DATABASE_PATH") or DEFAULT_DB_PATH
+    if os.environ.get("DATABASE_PATH"):
+        return os.environ["DATABASE_PATH"]
+    if os.environ.get("VERCEL"):
+        return "/tmp/weather_dashboard.db"
+    return DEFAULT_DB_PATH
 
 
 @contextmanager
