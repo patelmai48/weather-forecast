@@ -85,7 +85,7 @@ export function WeatherMetrics({ current, units }) {
         <span className="text-xs font-medium text-slate-400">Atmospheric conditions</span>
       </div>
 
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 md:grid-cols-3">
         {metrics.map((metric) => {
           const Icon = metric.icon;
           return (
@@ -110,7 +110,7 @@ export function WeatherMetrics({ current, units }) {
                     />
                   </div>
                 )}
-                <p className="mt-1.5 truncate text-[11px] font-medium text-slate-400">
+                <p className="mt-2 truncate text-xs font-medium text-slate-300">
                   {metric.hint}
                 </p>
               </div>

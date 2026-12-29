@@ -9,7 +9,7 @@ export function FavoritesPanel({
 }) {
   return (
     <section
-      className="glass-card animate-fade-in p-5 sm:p-6"
+      className="glass-card animate-fade-in flex h-full flex-col p-5 sm:p-6"
       aria-label="Favourite cities"
     >
       <div className="mb-3.5 flex items-center justify-between">
@@ -31,10 +31,10 @@ export function FavoritesPanel({
           ))}
         </div>
       ) : favorites.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-5 text-center">
-          <Star className="mx-auto mb-2 h-5 w-5 text-slate-500" />
-          <p className="text-xs font-medium text-slate-300">No favourite cities yet</p>
-          <p className="mt-1 text-[11px] text-slate-400">
+        <div className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-8 text-center">
+          <Star className="mx-auto mb-2.5 h-6 w-6 text-slate-500" />
+          <p className="text-sm font-semibold text-slate-200">No favourite cities yet</p>
+          <p className="mt-1 text-xs text-slate-400">
             Click the star on any city to pin it here.
           </p>
         </div>

@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 import db
 import weather_service
 
 load_dotenv()
+
+FRONTEND_DIST_DIR = Path(__file__).resolve().parent.parent / "frontend" / "dist"
 
 
 def _to_celsius(temp: float, units: str) -> float:
@@ -38,11 +41,13 @@ def _record_weather_lookup(payload: dict[str, Any]) -> None:
 
 
 def create_app(test_config: dict[str, Any] | None = None) -> Flask:
-    app = Flask(__name__)
+    app = Flask(__name__, static_folder=None)
     if test_config:
         app.config.update(test_config)
         if "DATABASE_PATH" in test_config:
             os.environ["DATABASE_PATH"] = test_config["DATABASE_PATH"]
+
+    frontend_dist = Path(app.config.get("FRONTEND_DIST_DIR", FRONTEND_DIST_DIR)).resolve()
 
     raw_origins = os.environ.get(
         "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
@@ -66,6 +71,9 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
 
     @app.get("/")
     def index():
+        index_file = frontend_dist / "index.html"
+        if index_file.is_file():
+            return send_from_directory(frontend_dist, "index.html")
         return jsonify(
             {
                 "service": "Weather Forecast Dashboard API",
@@ -81,6 +89,21 @@ def create_app(test_config: dict[str, Any] | None = None) -> Flask:
                 },
             }
         )
+
+    @app.get("/<path:asset_path>")
+    def serve_frontend(asset_path: str):
+        if asset_path == "api" or asset_path.startswith("api/"):
+            return jsonify({"error": "Endpoint not found.", "code": "NOT_FOUND"}), 404
+
+        if frontend_dist.is_dir():
+            target = (frontend_dist / asset_path).resolve()
+            if target.is_file() and frontend_dist in target.parents:
+                return send_from_directory(frontend_dist, asset_path)
+            index_file = frontend_dist / "index.html"
+            if index_file.is_file():
+                return send_from_directory(frontend_dist, "index.html")
+
+        return jsonify({"error": "Endpoint not found.", "code": "NOT_FOUND"}), 404
 
     @app.get("/api/health")
     def health():

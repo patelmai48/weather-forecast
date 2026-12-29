@@ -28,7 +28,7 @@ export function CurrentWeather({
 
   return (
     <section
-      className="glass-card animate-fade-in relative overflow-hidden p-6 sm:p-7"
+      className="glass-card animate-fade-in relative flex h-full flex-col justify-between overflow-hidden p-6 sm:p-7"
       aria-label="Current weather overview"
     >
       {/* Subtle decorative glow */}
@@ -72,28 +72,28 @@ export function CurrentWeather({
       </div>
 
       {/* Hero temperature */}
-      <div className="relative mt-7 flex items-center justify-between gap-4">
-        <div>
+      <div className="relative my-8 flex items-center justify-between gap-6">
+        <div className="min-w-0">
           <div className="tabular-nums text-6xl font-extrabold leading-none tracking-tight text-white sm:text-7xl">
             {formatTemp(current.temp, units, false)}
-            <span className="ml-1 align-top text-2xl font-semibold text-sky-300 sm:text-3xl">
+            <span className="ml-1.5 align-top text-2xl font-semibold text-sky-300 sm:text-3xl">
               {units === "imperial" ? "F" : "C"}
             </span>
           </div>
-          <p className="mt-2.5 text-lg font-semibold text-white">
+          <p className="mt-3 text-lg font-semibold text-white">
             {capitalize(current.description || current.condition)}
           </p>
-          <p className="mt-0.5 text-sm text-slate-300">
+          <p className="mt-1 text-sm text-slate-300">
             Feels like <span className="tabular-nums font-semibold text-slate-100">{formatTemp(current.feels_like, units)}</span>
           </p>
         </div>
 
-        <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-3xl bg-white/[0.05] ring-1 ring-white/10 sm:h-28 sm:w-28">
+        <div className="flex h-24 w-24 shrink-0 items-center justify-center rounded-3xl bg-white/[0.05] p-2.5 ring-1 ring-white/10 sm:h-28 sm:w-28 sm:p-3">
           <WeatherIcon
             icon={current.icon}
             condition={current.condition}
             useRemote={source === "openweather"}
-            className="h-20 w-20 sm:h-24 sm:w-24"
+            className="h-full w-full"
           />
         </div>
       </div>
@@ -118,21 +118,25 @@ export function CurrentWeather({
           </span>
         </div>
 
-        <div className="glass-tile flex items-center gap-2.5 px-3.5 py-2.5">
-          <Sunrise className="h-4 w-4 shrink-0 text-amber-300" />
+        <div className="glass-tile flex items-center gap-3 px-4 py-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-400/15 ring-1 ring-amber-300/25">
+            <Sunrise className="h-5 w-5 text-amber-300" />
+          </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-slate-400">Sunrise</p>
-            <p className="tabular-nums truncate text-xs font-bold text-slate-100">
+            <p className="text-xs font-medium text-slate-300">Sunrise</p>
+            <p className="tabular-nums truncate text-sm font-bold text-white">
               {formatTimeAtOffset(current.sunrise, tzOffset)}
             </p>
           </div>
         </div>
 
-        <div className="glass-tile flex items-center gap-2.5 px-3.5 py-2.5">
-          <Sunset className="h-4 w-4 shrink-0 text-orange-300" />
+        <div className="glass-tile flex items-center gap-3 px-4 py-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-orange-400/15 ring-1 ring-orange-300/25">
+            <Sunset className="h-5 w-5 text-orange-300" />
+          </div>
           <div className="min-w-0">
-            <p className="text-[11px] font-medium text-slate-400">Sunset</p>
-            <p className="tabular-nums truncate text-xs font-bold text-slate-100">
+            <p className="text-xs font-medium text-slate-300">Sunset</p>
+            <p className="tabular-nums truncate text-sm font-bold text-white">
               {formatTimeAtOffset(current.sunset, tzOffset)}
             </p>
           </div>
@@ -140,14 +144,20 @@ export function CurrentWeather({
       </div>
 
       {/* Subtle status footer */}
-      <div className="relative mt-4 flex items-center justify-between text-[11px] font-medium text-slate-400">
+      <div className="relative mt-5 flex items-center justify-between text-xs font-medium text-slate-300">
         <span className="inline-flex items-center gap-1.5">
           <span
             className={`h-1.5 w-1.5 rounded-full ${
-              source === "openweather" ? "bg-emerald-400" : "bg-amber-400"
+              source === "openweather" || source === "open-meteo"
+                ? "bg-emerald-400"
+                : "bg-sky-400"
             }`}
           />
-          {source === "openweather" ? "OpenWeather Live" : "Demo Snapshot"}
+          {source === "openweather"
+            ? "OpenWeather Live"
+            : source === "open-meteo"
+              ? "Live Weather"
+              : "Local Forecast"}
           {cached && " · Cached"}
         </span>
         {isFetching && <span className="text-sky-300">Updating…</span>}

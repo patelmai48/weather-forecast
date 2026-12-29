@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import hashlib
 import os
 import threading
@@ -11,6 +12,9 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import requests
+
+from india_cities import CITY_ALIASES, INDIA_CITIES
+import open_meteo_service
 
 OPENWEATHER_BASE_URL = "https://api.openweathermap.org/data/2.5"
 OPENWEATHER_GEO_URL = "https://api.openweathermap.org/geo/1.0"
@@ -80,8 +84,17 @@ def _demo_fallback_enabled() -> bool:
     }
 
 
+def _open_meteo_enabled() -> bool:
+    return (os.environ.get("ENABLE_OPEN_METEO", "true") or "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
 def get_service_mode() -> str:
-    if _get_api_key():
+    if _get_api_key() or _open_meteo_enabled():
         return "live"
     return "demo" if _demo_fallback_enabled() else "unconfigured"
 
@@ -187,6 +200,10 @@ DEMO_CITIES: dict[str, dict[str, Any]] = {
         "clouds": 85, "visibility": 6000,
     },
 }
+
+# Merge full directory of Indian cities & towns without overriding core entries
+for _city_key, _city_profile in INDIA_CITIES.items():
+    DEMO_CITIES.setdefault(_city_key, _city_profile)
 
 _DEMO_CONDITION_CYCLE = [
     ("Clear", "clear sky", "01d", 0.05),
@@ -297,11 +314,91 @@ def _summarize_forecast(
     return hourly, daily
 
 
+def _estimate_uv_index(
+    lat: float | None,
+    clouds: int,
+    condition: str,
+    local_hour: int,
+    seed: int = 0,
+) -> float:
+    """Estimate a realistic UV index (0–11+) from latitude, solar hour, and cloud cover."""
+    if local_hour < 6 or local_hour >= 19:
+        return 0.0
+    # Solar elevation factor peaking around 12:30 local time
+    solar = max(0.0, 1.0 - abs(local_hour - 12.5) / 6.5)
+    abs_lat = abs(lat) if lat is not None else 25.0
+    lat_factor = max(0.45, 1.0 - max(0.0, abs_lat - 10.0) / 85.0)
+    cloud_factor = max(0.35, 1.0 - (clouds / 100.0) * 0.55)
+    cond_factor = 0.65 if condition in {"Rain", "Thunderstorm", "Snow"} else 1.0
+    jitter = ((seed % 7) - 3) * 0.15
+    return round(max(0.0, min(11.5, 10.5 * solar * lat_factor * cloud_factor * cond_factor + jitter)), 1)
+
+
+def _aqi_label(aqi_1_to_5: int) -> str:
+    return {
+        1: "Good",
+        2: "Fair",
+        3: "Moderate",
+        4: "Poor",
+        5: "Very Poor",
+    }.get(aqi_1_to_5, "Moderate")
+
+
+def _estimate_air_quality(profile: dict[str, Any], seed: int) -> dict[str, Any]:
+    """Generate a realistic local AQI + pollutant breakdown based on city profile."""
+    name_l = profile["name"].lower()
+    cond = profile["condition"]
+    if name_l in {"delhi", "new delhi", "gurugram", "noida", "ghaziabad", "faridabad", "kanpur", "lucknow", "patna"}:
+        aqi_index, pm2_5, pm10, o3, no2 = 4, 88.0, 152.0, 56.0, 48.0
+    elif name_l in {"mumbai", "kolkata", "ahmedabad", "surat", "hyderabad", "chennai", "pune", "jaipur", "nagpur"} or cond == "Haze":
+        aqi_index, pm2_5, pm10, o3, no2 = 3, 42.0, 84.0, 62.0, 34.0
+    elif profile["visibility"] >= 9500 and profile["humidity"] <= 65:
+        aqi_index, pm2_5, pm10, o3, no2 = 1, 9.5, 18.0, 44.0, 11.0
+    elif cond in {"Rain", "Snow"}:
+        aqi_index, pm2_5, pm10, o3, no2 = 1, 11.0, 21.0, 38.0, 14.0
+    else:
+        aqi_index, pm2_5, pm10, o3, no2 = 2, 22.0, 46.0, 51.0, 24.0
+
+    pm2_5 = round(max(4.0, pm2_5 + ((seed % 11) - 5) * 1.4), 1)
+    pm10 = round(max(8.0, pm10 + ((seed % 13) - 6) * 2.1), 1)
+    o3 = round(max(20.0, o3 + ((seed % 9) - 4) * 1.8), 1)
+    no2 = round(max(5.0, no2 + ((seed % 7) - 3) * 1.3), 1)
+
+    return {
+        "index": aqi_index,
+        "label": _aqi_label(aqi_index),
+        "pm2_5": pm2_5,
+        "pm10": pm10,
+        "o3": o3,
+        "no2": no2,
+    }
+
+
+def _normalize_air_pollution(raw: dict[str, Any] | None) -> dict[str, Any] | None:
+    if not raw:
+        return None
+    entry = ((raw.get("list") or [{}])[0]) or {}
+    main = entry.get("main") or {}
+    comp = entry.get("components") or {}
+    aqi_index = int(main.get("aqi", 0))
+    if aqi_index not in {1, 2, 3, 4, 5}:
+        return None
+    return {
+        "index": aqi_index,
+        "label": _aqi_label(aqi_index),
+        "pm2_5": round(float(comp.get("pm2_5", 0.0)), 1),
+        "pm10": round(float(comp.get("pm10", 0.0)), 1),
+        "o3": round(float(comp.get("o3", 0.0)), 1),
+        "no2": round(float(comp.get("no2", 0.0)), 1),
+    }
+
+
 def _normalize_openweather_response(
     current_data: dict[str, Any],
     forecast_data: dict[str, Any],
     units: str,
     cached: bool = False,
+    air_pollution_data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     tz_offset = int(current_data.get("timezone", 0))
     weather_info = (current_data.get("weather") or [{}])[0]
@@ -312,6 +409,17 @@ def _normalize_openweather_response(
     clouds = current_data.get("clouds") or {}
 
     hourly, forecast = _summarize_forecast(forecast_data.get("list") or [], tz_offset)
+    local_hour = datetime.fromtimestamp(
+        current_data.get("dt", int(time.time())),
+        tz=timezone(timedelta(seconds=tz_offset)),
+    ).hour
+    uv_index = _estimate_uv_index(
+        coord.get("lat"),
+        int(clouds.get("all", 0)),
+        weather_info.get("main", "Clear"),
+        local_hour,
+    )
+    air_quality = _normalize_air_pollution(air_pollution_data)
 
     return {
         "city": current_data.get("name", ""),
@@ -331,6 +439,7 @@ def _normalize_openweather_response(
             "wind_deg": wind.get("deg", 0),
             "visibility": current_data.get("visibility", 10000),
             "clouds": clouds.get("all", 0),
+            "uv_index": uv_index,
             "condition": weather_info.get("main", "Clear"),
             "description": weather_info.get("description", ""),
             "icon": weather_info.get("icon", "01d"),
@@ -339,6 +448,7 @@ def _normalize_openweather_response(
             "dt": current_data.get("dt"),
             "timezone": tz_offset,
         },
+        "air_quality": air_quality,
         "hourly": hourly,
         "forecast": forecast,
         "units": units,
@@ -350,17 +460,23 @@ def _normalize_openweather_response(
 
 def _build_demo_weather(city_query: str, units: str) -> dict[str, Any]:
     key = city_query.strip().lower()
-    profile = DEMO_CITIES.get(key)
+    canonical_key = CITY_ALIASES.get(key, key)
+    profile = DEMO_CITIES.get(canonical_key) or DEMO_CITIES.get(key)
     if not profile:
-        # Match partial prefix against curated cities
+        # Match partial prefix first, then substring
         for city_key, candidate in DEMO_CITIES.items():
-            if city_key.startswith(key) or key in city_key:
+            if city_key.startswith(canonical_key) or city_key.startswith(key):
+                profile = candidate
+                break
+    if not profile:
+        for city_key, candidate in DEMO_CITIES.items():
+            if key in city_key or key in candidate["state"].lower():
                 profile = candidate
                 break
 
     if not profile:
         raise WeatherServiceError(
-            f'City "{city_query}" was not found. Try London, Tokyo, New York, Mumbai, Paris, Sydney, Bengaluru, or configure OPENWEATHER_API_KEY for worldwide search.',
+            f'City "{city_query}" was not found. Please check the spelling and try another city.',
             status_code=404,
             code="CITY_NOT_FOUND",
         )
@@ -453,6 +569,13 @@ def _build_demo_weather(city_query: str, units: str) -> dict[str, Any]:
             "wind_deg": (seed * 3) % 360,
             "visibility": profile["visibility"],
             "clouds": profile["clouds"],
+            "uv_index": _estimate_uv_index(
+                profile["lat"],
+                profile["clouds"],
+                profile["condition"],
+                now_local.hour,
+                seed=seed,
+            ),
             "condition": profile["condition"],
             "description": profile["description"],
             "icon": icon_code,
@@ -461,6 +584,7 @@ def _build_demo_weather(city_query: str, units: str) -> dict[str, Any]:
             "dt": now_epoch,
             "timezone": tz_offset,
         },
+        "air_quality": _estimate_air_quality(profile, seed),
         "hourly": hourly,
         "forecast": forecast,
         "units": units,
@@ -514,6 +638,54 @@ def _request_openweather(url: str, params: dict[str, Any]) -> Any:
     return response.json()
 
 
+def _fuzzy_find_local_city(query: str) -> dict[str, Any] | None:
+    """Resolve typos and alternate spellings against local cities and aliases."""
+    q = (query or "").strip().lower()
+    if len(q) < 3:
+        return None
+    canonical = CITY_ALIASES.get(q, q)
+    if canonical in DEMO_CITIES:
+        return DEMO_CITIES[canonical]
+    if q in DEMO_CITIES:
+        return DEMO_CITIES[q]
+
+    # Fuzzy match against all known city keys and alias keys
+    all_keys = list(DEMO_CITIES.keys()) + list(CITY_ALIASES.keys())
+    matches = difflib.get_close_matches(q, all_keys, n=1, cutoff=0.72)
+    if matches:
+        hit = matches[0]
+        target = CITY_ALIASES.get(hit, hit)
+        return DEMO_CITIES.get(target)
+    return None
+
+
+def _fuzzy_search_local_cities(query: str, limit: int = 6) -> list[dict[str, Any]]:
+    q = (query or "").strip().lower()
+    if len(q) < 2:
+        return []
+    all_keys = list(DEMO_CITIES.keys()) + list(CITY_ALIASES.keys())
+    hits = difflib.get_close_matches(q, all_keys, n=limit * 2, cutoff=0.68)
+    seen: set[str] = set()
+    results: list[dict[str, Any]] = []
+    for hit in hits:
+        target = CITY_ALIASES.get(hit, hit)
+        c = DEMO_CITIES.get(target)
+        if c and c["name"] not in seen:
+            seen.add(c["name"])
+            results.append(
+                {
+                    "name": c["name"],
+                    "country": c["country"],
+                    "state": c["state"],
+                    "lat": c["lat"],
+                    "lon": c["lon"],
+                }
+            )
+        if len(results) >= limit:
+            break
+    return results
+
+
 def fetch_weather_by_city(city: str, units: str = "metric") -> dict[str, Any]:
     clean_city = (city or "").strip()
     if not clean_city:
@@ -527,12 +699,69 @@ def fetch_weather_by_city(city: str, units: str = "metric") -> dict[str, Any]:
 
     api_key = _get_api_key()
     if not api_key:
+        if _open_meteo_enabled():
+            lower_key = clean_city.lower()
+            canonical = CITY_ALIASES.get(lower_key, lower_key)
+            local_profile = DEMO_CITIES.get(canonical) or DEMO_CITIES.get(lower_key)
+            try:
+                if local_profile:
+                    data = open_meteo_service.fetch_weather_by_coords(
+                        lat=local_profile["lat"],
+                        lon=local_profile["lon"],
+                        units=norm_units,
+                        city_name=local_profile["name"],
+                        country=local_profile["country"],
+                    )
+                else:
+                    geo_matches = open_meteo_service.search_cities(
+                        CITY_ALIASES.get(lower_key, clean_city), limit=1
+                    )
+                    if not geo_matches:
+                        fuzzy_local = _fuzzy_find_local_city(clean_city)
+                        if fuzzy_local:
+                            data = open_meteo_service.fetch_weather_by_coords(
+                                lat=fuzzy_local["lat"],
+                                lon=fuzzy_local["lon"],
+                                units=norm_units,
+                                city_name=fuzzy_local["name"],
+                                country=fuzzy_local["country"],
+                            )
+                            _cache.set(cache_key, data, ttl=300)
+                            return data
+                        raise WeatherServiceError(
+                            f'City "{clean_city}" was not found. Please check the spelling and try again.',
+                            status_code=404,
+                            code="CITY_NOT_FOUND",
+                        )
+                    top = geo_matches[0]
+                    data = open_meteo_service.fetch_weather_by_coords(
+                        lat=top["lat"],
+                        lon=top["lon"],
+                        units=norm_units,
+                        city_name=top["name"],
+                        country=top["country"],
+                    )
+                _cache.set(cache_key, data, ttl=300)
+                return data
+            except WeatherServiceError:
+                raise
+            except requests.RequestException as exc:
+                if _demo_fallback_enabled():
+                    data = _build_demo_weather(clean_city, norm_units)
+                    _cache.set(cache_key, data, ttl=120)
+                    return data
+                raise WeatherServiceError(
+                    "Could not reach the live weather provider. Please check your internet connection.",
+                    status_code=502,
+                    code="UPSTREAM_UNAVAILABLE",
+                ) from exc
+
         if _demo_fallback_enabled():
             data = _build_demo_weather(clean_city, norm_units)
             _cache.set(cache_key, data, ttl=120)
             return data
         raise WeatherServiceError(
-            "OPENWEATHER_API_KEY is not configured on the server.",
+            "No live weather provider is configured on the server.",
             status_code=503,
             code="API_KEY_MISSING",
         )
@@ -546,7 +775,23 @@ def fetch_weather_by_city(city: str, units: str = "metric") -> dict[str, Any]:
         {"q": clean_city, "appid": api_key, "units": norm_units},
     )
 
-    normalized = _normalize_openweather_response(current_data, forecast_data, norm_units)
+    coord = current_data.get("coord") or {}
+    air_pollution_data = None
+    if coord.get("lat") is not None and coord.get("lon") is not None:
+        try:
+            air_pollution_data = _request_openweather(
+                f"{OPENWEATHER_BASE_URL}/air_pollution",
+                {"lat": coord["lat"], "lon": coord["lon"], "appid": api_key},
+            )
+        except WeatherServiceError:
+            air_pollution_data = None
+
+    normalized = _normalize_openweather_response(
+        current_data,
+        forecast_data,
+        norm_units,
+        air_pollution_data=air_pollution_data,
+    )
     _cache.set(cache_key, normalized)
     return normalized
 
@@ -560,16 +805,39 @@ def fetch_weather_by_coords(lat: float, lon: float, units: str = "metric") -> di
 
     api_key = _get_api_key()
     if not api_key:
+        nearest = min(
+            DEMO_CITIES.values(),
+            key=lambda c: (c["lat"] - lat) ** 2 + (c["lon"] - lon) ** 2,
+        )
+        dist_sq = (nearest["lat"] - lat) ** 2 + (nearest["lon"] - lon) ** 2
+        display_name = nearest["name"] if dist_sq < 0.25 else f"{lat:.2f}, {lon:.2f}"
+        display_country = nearest["country"] if dist_sq < 0.25 else ""
+
+        if _open_meteo_enabled():
+            try:
+                data = open_meteo_service.fetch_weather_by_coords(
+                    lat=lat,
+                    lon=lon,
+                    units=norm_units,
+                    city_name=display_name,
+                    country=display_country,
+                )
+                _cache.set(cache_key, data, ttl=300)
+                return data
+            except requests.RequestException as exc:
+                if not _demo_fallback_enabled():
+                    raise WeatherServiceError(
+                        "Could not reach the live weather provider. Please check your internet connection.",
+                        status_code=502,
+                        code="UPSTREAM_UNAVAILABLE",
+                    ) from exc
+
         if _demo_fallback_enabled():
-            nearest = min(
-                DEMO_CITIES.values(),
-                key=lambda c: (c["lat"] - lat) ** 2 + (c["lon"] - lon) ** 2,
-            )
             data = _build_demo_weather(nearest["name"], norm_units)
             _cache.set(cache_key, data, ttl=120)
             return data
         raise WeatherServiceError(
-            "OPENWEATHER_API_KEY is not configured on the server.",
+            "No live weather provider is configured on the server.",
             status_code=503,
             code="API_KEY_MISSING",
         )
@@ -583,7 +851,23 @@ def fetch_weather_by_coords(lat: float, lon: float, units: str = "metric") -> di
         {"lat": lat, "lon": lon, "appid": api_key, "units": norm_units},
     )
 
-    normalized = _normalize_openweather_response(current_data, forecast_data, norm_units)
+    coord = current_data.get("coord") or {}
+    air_pollution_data = None
+    if coord.get("lat") is not None and coord.get("lon") is not None:
+        try:
+            air_pollution_data = _request_openweather(
+                f"{OPENWEATHER_BASE_URL}/air_pollution",
+                {"lat": coord["lat"], "lon": coord["lon"], "appid": api_key},
+            )
+        except WeatherServiceError:
+            air_pollution_data = None
+
+    normalized = _normalize_openweather_response(
+        current_data,
+        forecast_data,
+        norm_units,
+        air_pollution_data=air_pollution_data,
+    )
     _cache.set(cache_key, normalized)
     return normalized
 
@@ -596,9 +880,51 @@ def search_cities(query: str, limit: int = 5) -> list[dict[str, Any]]:
     bounded_limit = max(1, min(limit, 8))
     api_key = _get_api_key()
     if not api_key:
+        if _open_meteo_enabled():
+            geo_cache_key = f"omgeo:{clean_query.lower()}:{bounded_limit}"
+            cached_geo = _cache.get(geo_cache_key)
+            if cached_geo is not None:
+                return cached_geo
+            try:
+                query_term = CITY_ALIASES.get(clean_query.lower(), clean_query)
+                results = open_meteo_service.search_cities(query_term, limit=bounded_limit)
+                if not results:
+                    results = _fuzzy_search_local_cities(clean_query, limit=bounded_limit)
+                if results:
+                    _cache.set(geo_cache_key, results, ttl=1800)
+                    return results
+            except requests.RequestException:
+                pass
+
         if _demo_fallback_enabled():
             q = clean_query.lower()
-            matches = [
+            alias_target = CITY_ALIASES.get(q)
+            seen: set[str] = set()
+            ranked: list[tuple[int, str, dict[str, Any]]] = []
+            for city_key, c in DEMO_CITIES.items():
+                name_l = c["name"].lower()
+                state_l = c["state"].lower()
+                country_l = c["country"].lower()
+                score: int | None = None
+                if alias_target and city_key == alias_target:
+                    score = 0
+                elif name_l == q:
+                    score = 0
+                elif name_l.startswith(q):
+                    score = 1
+                elif any(alias.startswith(q) and target == city_key for alias, target in CITY_ALIASES.items()):
+                    score = 2
+                elif q in name_l:
+                    score = 3
+                elif state_l.startswith(q):
+                    score = 4
+                elif q in state_l or q == country_l:
+                    score = 5
+                if score is not None and c["name"] not in seen:
+                    seen.add(c["name"])
+                    ranked.append((score, c["name"], c))
+            ranked.sort(key=lambda item: (item[0], item[1]))
+            return [
                 {
                     "name": c["name"],
                     "country": c["country"],
@@ -606,10 +932,8 @@ def search_cities(query: str, limit: int = 5) -> list[dict[str, Any]]:
                     "lat": c["lat"],
                     "lon": c["lon"],
                 }
-                for c in DEMO_CITIES.values()
-                if q in c["name"].lower() or q in c["country"].lower() or q in c["state"].lower()
+                for _, _, c in ranked[:bounded_limit]
             ]
-            return matches[:bounded_limit]
         return []
 
     cache_key = f"geo:{clean_query.lower()}:{bounded_limit}"

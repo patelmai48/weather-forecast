@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertCircle, Info, Sparkles } from "lucide-react";
+import { AlertCircle, Info } from "lucide-react";
 import { Header } from "./components/Header";
 import { CurrentWeather } from "./components/CurrentWeather";
+import { WeatherAlerts } from "./components/WeatherAlerts";
 import { WeatherMetrics } from "./components/WeatherMetrics";
+import { AirQualityUvPanel } from "./components/AirQualityUvPanel";
 import { HourlyStrip } from "./components/HourlyStrip";
 import { ForecastList } from "./components/ForecastList";
 import { FavoritesPanel } from "./components/FavoritesPanel";
@@ -18,7 +20,6 @@ import {
   useDeleteFavorite,
   useDeleteHistoryItem,
   useFavorites,
-  useHealth,
   useHistory,
   useWeatherQuery,
 } from "./hooks/useWeather";
@@ -26,6 +27,7 @@ import { FEATURED_CITIES, getAtmosphericTheme } from "./utils/weatherUtils";
 
 const STORAGE_CITY_KEY = "skyline_last_city";
 const STORAGE_UNITS_KEY = "skyline_units";
+const STORAGE_THEME_KEY = "skyline_theme";
 
 export default function App() {
   const [units, setUnits] = useState(() => {
@@ -45,6 +47,27 @@ export default function App() {
     }
   });
 
+  const [colorMode, setColorMode] = useState(() => {
+    try {
+      return localStorage.getItem(STORAGE_THEME_KEY) === "light" ? "light" : "dark";
+    } catch {
+      return "dark";
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.setAttribute("data-theme", colorMode);
+    try {
+      localStorage.setItem(STORAGE_THEME_KEY, colorMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [colorMode]);
+
+  const handleToggleColorMode = () => {
+    setColorMode((prev) => (prev === "dark" ? "light" : "dark"));
+  };
+
   const [isLocating, setIsLocating] = useState(false);
   const [toast, setToast] = useState(null);
 
@@ -58,7 +81,6 @@ export default function App() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  const healthQuery = useHealth();
   const weatherQuery = useWeatherQuery(location, units);
   const favoritesQuery = useFavorites();
   const historyQuery = useHistory(8);
@@ -158,22 +180,19 @@ export default function App() {
     weather?.current?.icon
   );
 
-  const isDemoMode =
-    weather?.source === "demo" || (!weather && healthQuery.data?.mode === "demo");
-
   return (
     <div
-      className={`relative min-h-screen overflow-x-clip bg-gradient-to-br ${theme.bg} transition-colors duration-700`}
+      className={`skyline-root relative min-h-screen overflow-x-clip bg-gradient-to-br ${theme.bg} transition-colors duration-700`}
     >
       {/* Ambient background orbs */}
       <div
-        className={`pointer-events-none fixed -left-24 -top-24 h-[420px] w-[420px] rounded-full blur-3xl transition-colors duration-700 ${theme.orb1}`}
+        className={`skyline-orb pointer-events-none fixed -left-24 -top-24 h-[420px] w-[420px] rounded-full blur-3xl transition-colors duration-700 ${theme.orb1}`}
       />
       <div
-        className={`pointer-events-none fixed -bottom-32 -right-24 h-[460px] w-[460px] rounded-full blur-3xl transition-colors duration-700 ${theme.orb2}`}
+        className={`skyline-orb pointer-events-none fixed -bottom-32 -right-24 h-[460px] w-[460px] rounded-full blur-3xl transition-colors duration-700 ${theme.orb2}`}
       />
 
-      <div className="relative z-10 mx-auto max-w-7xl px-4 py-5 sm:px-6 sm:py-6 lg:px-8">
+      <div className="relative z-10 mx-auto max-w-6xl px-4 pb-8 pt-6 sm:px-6 lg:px-8">
         <Header
           onSelectCity={handleSelectCity}
           onUseLocation={handleUseLocation}
@@ -183,25 +202,13 @@ export default function App() {
           onRefresh={() => weatherQuery.refetch()}
           isFetching={weatherQuery.isFetching}
           hasWeather={Boolean(location)}
+          colorMode={colorMode}
+          onToggleColorMode={handleToggleColorMode}
         />
 
-        {/* Subtle Demo Mode notice */}
-        {isDemoMode && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-amber-300/25 bg-amber-400/10 px-4 py-2.5 text-xs text-amber-100 backdrop-blur-md">
-            <span className="flex items-center gap-2 font-medium">
-              <Sparkles className="h-4 w-4 shrink-0 text-amber-300" />
-              Running in <strong>Demo Mode</strong> with sample data. Add{" "}
-              <code className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[11px] text-amber-200">
-                OPENWEATHER_API_KEY
-              </code>{" "}
-              to <code className="rounded bg-slate-950/50 px-1.5 py-0.5 text-[11px] text-amber-200">backend/.env</code> for live global OpenWeather data.
-            </span>
-          </div>
-        )}
-
         {/* Quick city chips */}
-        <div className="no-scrollbar mt-4 flex items-center gap-2 overflow-x-auto pb-1">
-          <span className="shrink-0 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+        <div className="no-scrollbar mt-5 flex items-center gap-2.5 overflow-x-auto pb-1">
+          <span className="shrink-0 text-xs font-semibold uppercase tracking-wider text-slate-300">
             Quick cities:
           </span>
           {FEATURED_CITIES.map((city) => {
@@ -212,10 +219,10 @@ export default function App() {
                 key={city.name}
                 type="button"
                 onClick={() => handleSelectCity(city.name)}
-                className={`shrink-0 rounded-full border px-3 py-1 text-xs font-semibold transition-all ${
+                className={`shrink-0 rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-all ${
                   active
                     ? "border-sky-400/50 bg-sky-400/20 text-white"
-                    : "border-white/10 bg-white/[0.04] text-slate-300 hover:border-white/20 hover:bg-white/[0.09] hover:text-white"
+                    : "border-white/10 bg-white/[0.04] text-slate-200 hover:border-white/25 hover:bg-white/[0.1] hover:text-white"
                 }`}
               >
                 {city.name}
@@ -225,7 +232,7 @@ export default function App() {
         </div>
 
         {/* Main dashboard content */}
-        <main className="mt-5">
+        <main className="mt-6">
           {!location ? (
             <EmptyWelcomeState onSelectCity={handleSelectCity} />
           ) : weatherQuery.isLoading && !weather ? (
@@ -257,58 +264,77 @@ export default function App() {
                 </div>
               )}
 
-              <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
-                {/* Left column: Hero weather + Favorites + Recent Searches */}
-                <div className="space-y-5 lg:col-span-4">
-                  <CurrentWeather
-                    weather={weather}
-                    units={units}
-                    isFavorite={Boolean(matchedFavorite)}
-                    onToggleFavorite={handleToggleFavorite}
-                    isTogglingFavorite={addFavorite.isPending || deleteFavorite.isPending}
-                    isFetching={weatherQuery.isFetching}
-                  />
+              <div className="flex flex-col gap-6">
+                {/* Row 1: Hero weather (left) + Highlights / UV & AQI (right) */}
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+                  <div className="lg:col-span-4">
+                    <CurrentWeather
+                      weather={weather}
+                      units={units}
+                      isFavorite={Boolean(matchedFavorite)}
+                      onToggleFavorite={handleToggleFavorite}
+                      isTogglingFavorite={addFavorite.isPending || deleteFavorite.isPending}
+                      isFetching={weatherQuery.isFetching}
+                    />
+                  </div>
 
-                  <FavoritesPanel
-                    favorites={favorites}
-                    isLoading={favoritesQuery.isLoading}
-                    activeCity={weather.city}
-                    onSelectCity={handleSelectCity}
-                    onRemoveFavorite={(id) =>
-                      deleteFavorite.mutate(id, {
-                        onSuccess: () => showToast("Removed from favourites.", "info"),
-                        onError: (err) => showToast(err.message, "error"),
-                      })
-                    }
-                  />
-
-                  <RecentSearches
-                    history={history}
-                    units={units}
-                    onSelectCity={handleSelectCity}
-                    onDeleteItem={(id) => deleteHistoryItem.mutate(id)}
-                    onClearAll={() =>
-                      clearHistory.mutate(undefined, {
-                        onSuccess: () => showToast("Search history cleared.", "info"),
-                      })
-                    }
-                    isClearing={clearHistory.isPending}
-                  />
+                  <div className="flex flex-col gap-6 lg:col-span-8">
+                    <WeatherAlerts weather={weather} units={units} />
+                    <WeatherMetrics current={weather.current} units={units} />
+                    <AirQualityUvPanel
+                      current={weather.current}
+                      airQuality={weather.air_quality}
+                    />
+                  </div>
                 </div>
 
-                {/* Right column: Metrics + Hourly + 5-day forecast */}
-                <div className="space-y-5 lg:col-span-8">
-                  <WeatherMetrics current={weather.current} units={units} />
-                  <HourlyStrip
-                    hourly={weather.hourly}
-                    units={units}
-                    source={weather.source}
-                  />
-                  <ForecastList
-                    forecast={weather.forecast}
-                    units={units}
-                    source={weather.source}
-                  />
+                {/* Row 2: Full-width Next 24 Hours (all 8 intervals visible on desktop) */}
+                <HourlyStrip
+                  hourly={weather.hourly}
+                  units={units}
+                  source={weather.source}
+                />
+
+                {/* Row 3: Full-width 5-Day Forecast */}
+                <ForecastList
+                  forecast={weather.forecast}
+                  units={units}
+                  source={weather.source}
+                />
+
+                {/* Row 4: Balanced bottom row for Favourites & Recent Searches */}
+                <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-stretch">
+                  <div className={history.length ? "lg:col-span-5" : "lg:col-span-12"}>
+                    <FavoritesPanel
+                      favorites={favorites}
+                      isLoading={favoritesQuery.isLoading}
+                      activeCity={weather.city}
+                      onSelectCity={handleSelectCity}
+                      onRemoveFavorite={(id) =>
+                        deleteFavorite.mutate(id, {
+                          onSuccess: () => showToast("Removed from favourites.", "info"),
+                          onError: (err) => showToast(err.message, "error"),
+                        })
+                      }
+                    />
+                  </div>
+
+                  {history.length > 0 && (
+                    <div className="lg:col-span-7">
+                      <RecentSearches
+                        history={history}
+                        units={units}
+                        onSelectCity={handleSelectCity}
+                        onDeleteItem={(id) => deleteHistoryItem.mutate(id)}
+                        onClearAll={() =>
+                          clearHistory.mutate(undefined, {
+                            onSuccess: () => showToast("Search history cleared.", "info"),
+                          })
+                        }
+                        isClearing={clearHistory.isPending}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
             </>
@@ -323,7 +349,9 @@ export default function App() {
           <p>
             {weather?.source === "openweather"
               ? "Weather data provided by OpenWeather API"
-              : "Configure OPENWEATHER_API_KEY for live global data"}
+              : weather?.source === "open-meteo"
+                ? "Live weather data provided by Open-Meteo"
+                : "Current conditions & 5-day forecast"}
           </p>
         </footer>
       </div>

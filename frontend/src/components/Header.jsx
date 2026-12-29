@@ -1,4 +1,4 @@
-import { CloudSun, LocateFixed, RefreshCw } from "lucide-react";
+import { CloudSun, LocateFixed, Moon, RefreshCw, Sun } from "lucide-react";
 import { SearchBar } from "./SearchBar";
 
 export function Header({
@@ -10,9 +10,11 @@ export function Header({
   onRefresh,
   isFetching,
   hasWeather,
+  colorMode,
+  onToggleColorMode,
 }) {
   return (
-    <header className="glass-card relative z-30 flex flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
+    <header className="glass-card relative z-30 flex min-w-0 flex-col gap-4 p-4 sm:p-5 lg:flex-row lg:items-center lg:justify-between">
       {/* Brand */}
       <div className="flex items-center justify-between gap-3">
         <button
@@ -40,12 +42,12 @@ export function Header({
       </div>
 
       {/* Search bar */}
-      <div className="w-full lg:max-w-md xl:max-w-lg">
+      <div className="w-full min-w-0 lg:flex-1 lg:max-w-md">
         <SearchBar onSelectCity={onSelectCity} />
       </div>
 
       {/* Actions */}
-      <div className="flex items-center justify-end gap-2">
+      <div className="flex shrink-0 items-center justify-end gap-2">
         <button
           type="button"
           onClick={onUseLocation}
@@ -67,6 +69,20 @@ export function Header({
           aria-label="Refresh forecast data"
         >
           <RefreshCw className={`h-4 w-4 text-slate-200 ${isFetching ? "animate-spin text-sky-300" : ""}`} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleColorMode}
+          className="glass-button h-10 w-10"
+          title={colorMode === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+          aria-label={colorMode === "dark" ? "Switch to light theme" : "Switch to dark theme"}
+        >
+          {colorMode === "dark" ? (
+            <Sun className="h-4 w-4 text-amber-300" />
+          ) : (
+            <Moon className="h-4 w-4 text-slate-700" />
+          )}
         </button>
 
         <div className="hidden lg:block">

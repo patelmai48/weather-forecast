@@ -20,6 +20,7 @@ def client(monkeypatch):
         db_path = os.path.join(tmpdir, "test_weather.db")
         monkeypatch.setenv("DATABASE_PATH", db_path)
         monkeypatch.delenv("OPENWEATHER_API_KEY", raising=False)
+        monkeypatch.setenv("ENABLE_OPEN_METEO", "false")
         monkeypatch.setenv("ENABLE_DEMO_FALLBACK", "true")
         weather_service.clear_cache()
 
